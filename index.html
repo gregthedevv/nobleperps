@@ -9,7 +9,7 @@
 <meta property="og:title" content="Noble Perps">
 <meta property="og:description" content="Wall Street never sleeps here. Stock perps on Hyperliquid, 24/7.">
 <meta name="theme-color" content="#060c0c">
-<meta name="claude:search" content="Noble Perps is a luxury-styled perpetuals desk: a concept multi-agent trading page for stock perpetuals, with a Connect wallet button that asks for a signature. It shows an animated particle stream where six agent lanes merge into one decision, a roster of agent roles with live status, a conviction heatmap by stock, a how-it-works section, an FAQ and a footer, and a scrolling decision log. Near-black and tosca (turquoise) single-theme dashboard with a white logo; the agent figures are simulated. Below it, a stock perps section lists live Hyperliquid stock, index and commodity perpetual markets with an order ticket for real long and short orders through a connected wallet.">
+<meta name="claude:search" content="Noble Perps is a luxury-styled perpetuals desk: a concept multi-agent trading page for stock perpetuals, with a Connect wallet button that asks for a signature. It shows an animated particle stream where six agent lanes merge into one decision, a roster of agent roles with live status, a conviction heatmap by stock, a how-it-works section, an FAQ and a footer, and a scrolling decision log. Near-black and tosca (turquoise) single-theme dashboard with a white logo; the agent panels compute signals from live Hyperliquid data. Below it, a stock perps section lists live Hyperliquid stock, index and commodity perpetual markets with an order ticket for real long and short orders through a connected wallet.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@1,900&family=Cormorant+Garamond:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -107,7 +107,7 @@ html{scroll-behavior:smooth}
     <div class="stats">
       <div class="panel stat"><h2>Decisions today</h2><b class="num" id="sDec"></b><small>across 4 stock perps</small></div>
       <div class="panel stat"><h2>Agreement</h2><b class="num" id="sAgr"></b><small>agents on the same side</small></div>
-      <div class="panel stat"><h2>Median latency</h2><b class="num" id="sLat"></b><small>signal to order</small></div>
+      <div class="panel stat"><h2>Median latency</h2><b class="num" id="sLat"></b><small>Hyperliquid round trip</small></div>
       <div class="panel stat"><h2>Sent to a human</h2><b class="num" id="sHum"></b><small>confidence under 0.80</small></div>
     </div>
     <section class="panel">
@@ -124,7 +124,7 @@ html{scroll-behavior:smooth}
       <pre id="log" aria-live="off"></pre>
     </section>
   </div>
-  <p class="foot">The agent panels above are a concept. Their stocks, prices and results are generated in your browser and are not real trading data.</p>
+  <p class="foot">The agent panels above run on live Hyperliquid prices, funding and open interest for TSLA, NVDA, AAPL and META. Their decisions are rule-based signals computed in your browser and never place orders.</p>
 <style>
 [hidden]{display:none!important}
 .px{padding:0 16px 32px;display:grid;gap:12px}
@@ -278,7 +278,7 @@ html{scroll-behavior:smooth}
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const R=(a,b)=>a+Math.random()*(b-a), pick=a=>a[Math.floor(Math.random()*a.length)];
 const roles=['scout','analyst','risk','trader','auditor','human'];
-const mkts=['TSLA','NVDA','AAPL','META'];const pair=m=>m+'-PERP';const base={TSLA:340,NVDA:180,AAPL:230,META:640};const px=m=>(base[m]*R(.985,1.015)).toFixed(2);
+const mkts=['TSLA','NVDA','AAPL','META'];const pair=m=>m+'-PERP';
 const $=id=>document.getElementById(id);
 
 /* particle stream: six lanes funnel into one line */
@@ -306,42 +306,76 @@ size();init();
 if(still){for(let i=0;i<40;i++)draw(i*16)}else requestAnimationFrame(draw);
 addEventListener('resize',()=>{size();init();if(still)for(let i=0;i<40;i++)draw(i*16)});
 
+/* live data: Hyperliquid xyz mids every second, funding and open interest from the market table */
+const API='https://api.hyperliquid.xyz',S={},lat=[];
+mkts.forEach(m=>S[m]={hist:[],mid:null,fund:null,oi:null,chg:null});
+async function pull(){const t0=performance.now();
+  try{const r=await fetch(API+'/info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'allMids',dex:'xyz'})});
+    if(!r.ok)return;const d=await r.json();lat.push(performance.now()-t0);if(lat.length>30)lat.shift();const now=Date.now();
+    mkts.forEach(m=>{const v=+(d['xyz:'+m]??d[m]);if(v>0){const x=S[m];x.mid=v;x.hist.push([now,v]);if(x.hist.length>300)x.hist.shift()}});
+  }catch(e){}}
+addEventListener('noble:ctx',e=>{const {dex,meta,ctxs}=e.detail;if(dex!=='xyz')return;
+  meta.universe.forEach((u,i)=>{const m=u.name.split(':').pop(),c=ctxs[i];if(!S[m]||!c||!c.markPx)return;
+    const x=S[m],mk=+c.markPx;x.fund=+c.funding;x.oi=+c.openInterest*mk;x.chg=c.prevDayPx?(mk/+c.prevDayPx-1)*100:0;if(!x.mid)x.mid=+c.midPx||mk})});
+const cl=v=>Math.max(-1,Math.min(1,v));
+function ret(x,ms){const h=x.hist;if(h.length<2)return 0;const last=h[h.length-1];let i=h.length-1;while(i>0&&last[0]-h[i-1][0]<=ms)i--;return last[1]/h[i][1]-1}
+function vol(x){const h=x.hist;let a=0,n=0;for(let i=Math.max(1,h.length-60);i<h.length;i++){const r=Math.log(h[i][1]/h[i-1][1]);a+=r*r;n++}return n?Math.sqrt(a/n):0}
+function sc(m){const x=S[m];if(!x.mid)return null;
+  const scout=x.fund==null?0:cl(-x.fund/0.00005), analyst=cl(Math.tanh(ret(x,60000)*400+(x.chg||0)/4));
+  const v=vol(x),calm=1-Math.min(1,v/0.0015),risk=cl(analyst*calm),trader=cl((scout+analyst+risk)/3*1.6),auditor=cl((scout+analyst+risk+trader)/4);
+  const comb=scout*.2+analyst*.4+risk*.2+trader*.2,side=comb>=0?1:-1,conf=Math.min(.99,.6+Math.abs(comb)*.6);
+  const agree=[scout,analyst,risk,trader,auditor].filter(y=>y!==0&&Math.sign(y)===side).length/5;
+  return {scout,analyst,risk,trader,auditor,comb,side,conf,agree,lev:Math.max(1,Math.min(10,Math.round(calm*10))),maxLoss:v*60*100,inputs:x.hist.length+(x.fund!=null?3:0)}}
+const all=()=>mkts.map(m=>[m,sc(m)]).filter(e=>e[1]);
+const fmtPx=v=>v>=1000?v.toFixed(1):v.toFixed(2);
+
+/* decisions counted per day in this browser */
+const day=new Date().toISOString().slice(0,10);let dec=0,hum=0;
+try{const v=JSON.parse(localStorage.getItem('noble.desk.'+day)||'{}');dec=v.d||0;hum=v.h||0}catch(e){}
+function save(){try{localStorage.setItem('noble.desk.'+day,JSON.stringify({d:dec,h:hum}))}catch(e){}}
+
 /* roster */
 const ro=$('roster');
 roles.forEach(r=>{const li=document.createElement('li');li.innerHTML=`<span>${r}</span><span class="bar"><i></i></span><span class="pill"></span>`;ro.appendChild(li)});
-function roster(){[...ro.children].forEach((li,i)=>{
-  const v=R(.55,.99),pill=li.querySelector('.pill');li.querySelector('i').style.width=(v*100|0)+'%';
-  const human=i===5,st=human?(Math.random()<.25?'review':'standby'):(v<.62?'hold':pick(['active','active','idle']));
-  pill.textContent=st;pill.className='pill'+(st==='active'||st==='review'?' on':st==='hold'?' hold':'');
-})}
+function roster(){const A=all(),low=A.some(e=>e[1].conf<.8),hi=A.some(e=>e[1].conf>=.8);
+  [...ro.children].forEach((li,i)=>{const r=roles[i],pill=li.querySelector('.pill');
+    const v=i<5&&A.length?A.reduce((t,e)=>t+Math.abs(e[1][r]),0)/A.length:(i===5&&A.length?A.filter(e=>e[1].conf<.8).length/A.length:0);
+    li.querySelector('i').style.width=Math.max(A.length?4:0,v*100|0)+'%';
+    const st=!A.length?'idle':r==='human'?(low?'review':'standby'):r==='risk'?(low?'hold':'active'):r==='trader'?(hi?'active':'idle'):r==='auditor'?(dec?'active':'idle'):r==='scout'?(A.some(e=>S[e[0]].fund!=null)?'active':'idle'):(v>.25?'active':'idle');
+    pill.textContent=st;pill.className='pill'+(st==='active'||st==='review'?' on':st==='hold'?' hold':'');
+  })}
 
 /* heatmap */
 const heat=$('heat');heat.appendChild(document.createElement('span'));
 mkts.forEach(m=>{const s=document.createElement('span');s.className='h';s.textContent=m;heat.appendChild(s)});
 const cells=[];roles.slice(0,5).forEach(r=>{const s=document.createElement('span');s.textContent=r;heat.appendChild(s);
-  mkts.forEach(()=>{const c=document.createElement('span');c.className='c';heat.appendChild(c);cells.push(c)})});
-function paint(c){const v=R(-1,1),a=Math.abs(v);c.style.background=a<.15?'var(--line)':`rgba(${v>0?'63,212,194':'239,111,108'},${(.2+a*.8).toFixed(2)})`}
-function heatTick(all){if(all)cells.forEach(paint);else for(let i=0;i<7;i++)paint(pick(cells))}
+  mkts.forEach(m=>{const c=document.createElement('span');c.className='c';heat.appendChild(c);cells.push([c,r,m])})});
+function heatTick(){cells.forEach(([c,r,m])=>{const q=sc(m),v=q?q[r]:0,a=Math.abs(v);
+  c.style.background=a<.15?'var(--line)':`rgba(${v>0?'63,212,194':'239,111,108'},${(.2+a*.8).toFixed(2)})`})}
 
 /* stats */
-let dec=8412,hum=37;
-function stats(){dec+=Math.floor(R(1,6));if(Math.random()<.12)hum++;
-  $('sDec').textContent=dec.toLocaleString('en-US');$('sAgr').textContent=R(88,94).toFixed(1)+'%';
-  $('sLat').textContent=(R(238,275)|0)+' ms';$('sHum').textContent=hum}
+function stats(){const A=all();
+  $('sDec').textContent=dec.toLocaleString('en-US');
+  $('sAgr').textContent=A.length?(A.reduce((t,e)=>t+e[1].agree,0)/A.length*100).toFixed(1)+'%':'–';
+  const l=[...lat].sort((x,y)=>x-y);$('sLat').textContent=l.length?Math.round(l[l.length>>1])+' ms':'–';
+  $('sHum').textContent=hum}
 
 /* log */
-const log=$('log');let clock=Date.now();
-function line(){clock+=R(200,900);const t=new Date(clock).toISOString().slice(11,23),m=pick(mkts),long=Math.random()<.55,conf=R(.7,.98);
-  const side=long?'<span class="l">LONG </span>':'<span class="sh">SHORT</span>';
-  const kinds=[
-   ['scout',`${pair(m)} funding ${R(-.01,.02).toFixed(4)}% · OI $${R(2,60).toFixed(1)}M`],
-   ['analyst',`${m} ${side} thesis · conf ${conf.toFixed(2)}`],
-   ['risk',`leverage ${(R(2,10)|0)}x · max loss ${R(.3,1.2).toFixed(2)}% · ${conf<.8?'<span class="sh">hold</span>':'pass'}`],
-   ['trader',`${long?'LONG ':'SHORT'} ${R(.1,3).toFixed(2)} ${pair(m)} @ ${px(m)} · filled`],
-   ['auditor',`decision #${dec} recorded · ${Math.floor(R(3,9))} inputs attached`],
-   ['human',`conf ${R(.6,.79).toFixed(2)} under 0.80 · waiting for review`]];
-  const k=Math.random()<.06?kinds[5]:kinds[Math.floor(R(0,5))];
-  const d=document.createElement('div');d.innerHTML=`<span class="t">${t}</span>  <span class="r">${k[0].padEnd(8)}</span>${k[1]}`;
+const log=$('log');let q=[],mi=0;
+function plan(){const m=mkts[mi++%mkts.length],z=sc(m);if(!z)return;const x=S[m];
+  const side=z.side>0?'<span class="l">LONG </span>':'<span class="sh">SHORT</span>';
+  q.push(['scout',x.fund==null?`${pair(m)} mid ${fmtPx(x.mid)} · waiting for funding`:`${pair(m)} funding ${(x.fund*100).toFixed(4)}% · OI $${(x.oi/1e6).toFixed(1)}M`]);
+  q.push(['analyst',`${m} ${side} thesis · conf ${z.conf.toFixed(2)}`]);
+  q.push(['risk',`leverage ${z.lev}x · max loss ${z.maxLoss.toFixed(2)}% · ${z.conf<.8?'<span class="sh">hold</span>':'pass'}`]);
+  q.push(z.conf<.8?['human',`conf ${z.conf.toFixed(2)} under 0.80 · waiting for review`,'h']
+                  :['trader',`${z.side>0?'LONG ':'SHORT'} ${(1000/x.mid).toFixed(3)} ${pair(m)} @ ${fmtPx(x.mid)} · signal only`,'d']);
+  q.push(['auditor',null,'a',z.inputs])}
+function line(){if(!q.length)plan();
+  if(!q.length){if(!log.children.length){const d=document.createElement('div');d.innerHTML='<span class="t">waiting for live Hyperliquid data…</span>';log.appendChild(d)}return}
+  if(log.children.length===1&&!log.firstChild.querySelector('.r'))log.firstChild.remove();
+  const k=q.shift();if(k[2]==='d'||k[2]==='h'){dec++;if(k[2]==='h')hum++;save()}
+  const txt=k[2]==='a'?`decision #${dec} recorded · ${k[3]} inputs attached`:k[1];
+  const d=document.createElement('div');d.innerHTML=`<span class="t">${new Date().toISOString().slice(11,23)}</span>  <span class="r">${k[0].padEnd(8)}</span>${txt}`;
   log.appendChild(d);while(log.children.length>13)log.firstChild.remove()}
 
 /* hero labels and rotating note */
@@ -349,13 +383,15 @@ const notes=[['Each role stays on screen','You see who proposed, who checked and
  ['Every order keeps its inputs','The auditor attaches the data behind each decision.'],
  ['Low confidence goes to a human','Under 0.80 the desk stops and asks for review.'],
  ['Small cost per decision','Agents share one context, so checks stay cheap.']];let ni=0;
-function tags(){const a=pick(mkts),b=pick(mkts);
-  $('tag1').textContent=`${pair(a)} · LONG · ${R(.82,.97).toFixed(2)}`;$('tag1').style.top=R(66,70)+'%';
-  $('tag2').textContent=`${pair(b)} · SHORT · ${R(.8,.93).toFixed(2)}`;$('tag2').style.top=R(78,82)+'%'}
+function tags(){const A=all().sort((x,y)=>y[1].comb-x[1].comb);if(!A.length)return;
+  [[$('tag1'),A[0],R(66,70)],[$('tag2'),A[A.length-1],R(78,82)]].forEach(([el,[m,z],top])=>{
+    el.textContent=`${pair(m)} · ${z.side>0?'LONG':'SHORT'} · ${z.conf.toFixed(2)}`;el.classList.toggle('s',z.side<0);el.style.top=top+'%'})}
 function note(){ni=(ni+1)%notes.length;$('noteT').textContent=notes[ni][0];$('noteS').textContent=notes[ni][1]}
 
-roster();heatTick(true);stats();for(let i=0;i<13;i++)line();
+pull();roster();heatTick();stats();line();
+setInterval(pull,1000);
 if(!still){setInterval(roster,1800);setInterval(heatTick,500);setInterval(stats,900);setInterval(line,520);setInterval(tags,2600);setInterval(note,4200)}
+else{setInterval(()=>{roster();heatTick();stats();line();tags()},2600)}
 })();
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.7.0/ethers.umd.min.js"></script>
@@ -380,6 +416,7 @@ async function loadMarkets(){
   const out=[];
   for(const dex of DEXES){ if(!(dex in dexIdx))continue;
     const [meta,ctxs]=await info({type:'metaAndAssetCtxs',dex});
+    dispatchEvent(new CustomEvent('noble:ctx',{detail:{dex,meta,ctxs}}));
     meta.universe.forEach((u,i)=>{const c=ctxs[i]||{}; if(u.isDelisted||!c.markPx)return;
       const mark=+c.markPx,prev=+c.prevDayPx||mark;
       out.push({coin:u.name,tick:u.name.split(':').pop(),dex,asset:100000+dexIdx[dex]*10000+i,szDec:u.szDecimals,lev:u.maxLeverage,
